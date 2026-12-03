@@ -75,6 +75,10 @@
   height: 30px;
 }
 
+.remove-label {
+  display: none;
+}
+
 .charge-input-field > span,
 .charge-date-field > span,
 .amount-field-label {
@@ -90,13 +94,15 @@
   }
 
   .line-item {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      "guest guest remove"
-      "room room remove"
-      "arrival departure remove"
-      "amount amount remove";
-    gap: 12px 9px;
+      "guest"
+      "room"
+      "arrival"
+      "departure"
+      "amount"
+      "remove";
+    gap: 12px;
     min-width: 0;
     margin-bottom: 10px;
     padding: 14px 12px;
@@ -108,14 +114,17 @@
 
   .guest-cell {
     grid-area: guest;
+    display: flex;
+    flex-direction: column;
     align-items: flex-start;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
   }
 
   .guest-name-field,
   .room-cell {
     display: flex;
+    width: 100%;
     min-width: 0;
     flex-direction: column;
     gap: 5px;
@@ -123,7 +132,7 @@
 
   .room-cell {
     grid-area: room;
-    margin-left: 35px;
+    margin-left: 0;
   }
 
   .row-index {
@@ -140,6 +149,7 @@
 
   .charge-input-field {
     display: flex;
+    width: 100%;
     min-width: 0;
     flex-direction: column;
     gap: 5px;
@@ -182,22 +192,26 @@
 
   .charge-date-field {
     display: flex;
+    width: 100%;
     min-width: 0;
     flex-direction: column;
     gap: 5px;
   }
 
   .charge-date-field .date-input {
+    height: 40px;
     padding: 0 5px;
     font-size: 10px;
   }
 
   .amount-input-wrap {
     grid-area: amount;
+    position: relative;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     align-items: center;
-    gap: 5px 8px;
+    gap: 5px;
+    width: 100%;
     min-width: 0;
     padding: 0 0 3px;
     border-bottom: 0;
@@ -208,14 +222,16 @@
   }
 
   .amount-prefix {
-    grid-column: 1;
-    grid-row: 2;
+    position: absolute;
+    z-index: 1;
+    bottom: 17px;
+    left: 10px;
   }
 
   .amount-input {
-    grid-column: 2;
-    grid-row: 2;
+    grid-column: 1;
     height: 40px;
+    padding-left: 27px;
     border: 1px solid #dfe5df;
     text-align: left;
   }
@@ -227,10 +243,26 @@
 
   .remove-button {
     grid-area: remove;
-    align-self: center;
-    justify-self: center;
-    width: 38px;
-    height: 38px;
+    display: flex;
+    width: 100%;
+    height: 36px;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 7px;
+    padding: 0 8px;
+    border-top: 1px solid #edf0ed;
+    border-radius: 0;
+    color: #a34835;
+  }
+
+  .remove-button:hover:not(:disabled) {
+    background: #fff8f6;
+  }
+
+  .remove-label {
+    display: inline;
+    font-size: 10px;
+    font-weight: 650;
   }
 
   .table-footer {
@@ -246,8 +278,12 @@
 }
 
 @media (max-width: 360px) {
+  body {
+    min-width: 0;
+  }
+
   .line-item {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px 6px;
     padding: 12px 9px;
   }

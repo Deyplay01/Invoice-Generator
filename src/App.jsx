@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Document, Image, Page, pdf as renderPdf, StyleSheet, Text, View } from '@react-pdf/renderer'
-import { CalendarDays, ChevronDown, Download, ExternalLink, FileImage, FilePlus2, Hotel, Plus, Trash2 } from 'lucide-react'
+import { CalendarDays, ChevronDown, Download, ExternalLink, FileImage, FilePlus2, Hotel, Plus, RotateCw, Trash2 } from 'lucide-react'
 import citilodgeLogo from './assets/OIP.webp'
 import './App.css'
 import './Workflow.css'
@@ -138,15 +138,19 @@ function readFileAsDataUrl(file) {
   })
 }
 
-function convertImageToJpeg(dataUrl) {
+function convertImageToJpeg(dataUrl, rotation = 0) {
   return new Promise((resolve, reject) => {
     const image = new window.Image()
     image.onload = () => {
       try {
         const canvas = document.createElement('canvas')
+        const normalizedRotation = ((rotation % 360) + 360) % 360
         const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight))
-        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+        const scaledWidth = Math.max(1, Math.round(image.naturalWidth * scale))
+        const scaledHeight = Math.max(1, Math.round(image.naturalHeight * scale))
+        const isSideways = normalizedRotation === 90 || normalizedRotation === 270
+        canvas.width = isSideways ? scaledHeight : scaledWidth
+        canvas.height = isSideways ? scaledWidth : scaledHeight
         const context = canvas.getContext('2d')
 
         if (!context) {
@@ -156,7 +160,9 @@ function convertImageToJpeg(dataUrl) {
 
         context.fillStyle = '#ffffff'
         context.fillRect(0, 0, canvas.width, canvas.height)
-        context.drawImage(image, 0, 0, canvas.width, canvas.height)
+        context.translate(canvas.width / 2, canvas.height / 2)
+        context.rotate(normalizedRotation * Math.PI / 180)
+        context.drawImage(image, -scaledWidth / 2, -scaledHeight / 2, scaledWidth, scaledHeight)
         resolve(canvas.toDataURL('image/jpeg', 0.84))
       } catch (error) {
         reject(error instanceof Error ? error : new Error('This image could not be prepared for the PDF.'))
@@ -167,9 +173,9 @@ function convertImageToJpeg(dataUrl) {
   })
 }
 
-async function readReceiptImage(file) {
+async function readReceiptImage(file, rotation = 0) {
   const dataUrl = await readFileAsDataUrl(file)
-  return convertImageToJpeg(dataUrl)
+  return convertImageToJpeg(dataUrl, rotation)
 }
 
 function InvoiceDocument({ invoice, items, totals, receipts, logoData }) {
@@ -249,13 +255,13 @@ function InvoiceDocument({ invoice, items, totals, receipts, logoData }) {
   )
 }
 
-function FormField({ label, value, onChange, type = 'text', placeholder, multiline = false }) {
+function FormField({ label, value, onChange, type = 'text', placeholder, multiline = false, edited = false }) {
   return (
     <label className="field-wrap">
-      <span className="field-label">{label}</span>
+      <span className="field-label">{label}{edited && <span className="edited-badge">Edited</span>}</span>
       {multiline
-        ? <textarea className="field-input min-h-20 resize-y py-2" rows={3} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
-        : <input className="field-input" type={type} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />}
+        ? <textarea className={`field-input min-h-20 resize-y py-2${edited ? ' edited-input' : ''}`} rows={3} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+        : <input className={`field-input${edited ? ' edited-input' : ''}`} type={type} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />}
     </label>
   )
 }
@@ -294,10 +300,12 @@ function App() {
   })
   const [items, setItems] = useState(initialItems)
   const [receipts, setReceipts] = useState([])
+  const [rotatingReceiptIds, setRotatingReceiptIds] = useState(() => new Set())
   const [invoiceDirty, setInvoiceDirty] = useState(false)
   const [itemsDirty, setItemsDirty] = useState(false)
   const [receiptsDirty, setReceiptsDirty] = useState(false)
   const [receiptError, setReceiptError] = useState('')
+  const [isDragging, setIsDragging] = useState(false)
   const [logoData, setLogoData] = useState('')
   const [logoError, setLogoError] = useState('')
 
@@ -371,9 +379,14 @@ function App() {
     setInvoice((current) => ({ ...current, [field]: value }))
     setInvoiceDirty(true)
   }
+  const isInvoiceFieldEdited = (field) => invoice[field] !== pdfData.invoice[field]
   const updateItem = (id, field, value) => {
     setItems((current) => current.map((item) => item.id === id ? { ...item, [field]: value } : item))
     setItemsDirty(true)
+  }
+  const isItemFieldEdited = (item, field) => {
+    const savedItem = pdfData.items.find((saved) => saved.id === item.id)
+    return item[field] !== (savedItem ? savedItem[field] : '')
   }
   const addItem = () => {
     setItems((current) => [...current, { id: Date.now(), name: '', room: '', arrival: '', departure: '', amount: '' }])
@@ -396,10 +409,8 @@ function App() {
     setReceiptsDirty(false)
   }
 
-  const addReceipts = async (event) => {
-    const input = event.currentTarget
-    const files = Array.from(input.files || [])
-    input.value = ''
+  const addReceipts = async (fileList) => {
+    const files = Array.from(fileList || [])
     setReceiptError('')
 
     const nonImages = files.filter((file) => !file.type.startsWith('image/'))
@@ -408,6 +419,8 @@ function App() {
     const results = await Promise.allSettled(eligible.map(async (file) => ({
       id: `${file.name}-${file.lastModified}-${Math.random()}`,
       name: file.name,
+      file,
+      rotation: 0,
       data: await readReceiptImage(file),
     })))
     const loaded = results.filter((result) => result.status === 'fulfilled').map((result) => result.value)
@@ -422,6 +435,41 @@ function App() {
     if (oversized.length) errors.push(`${oversized.length} file${oversized.length === 1 ? '' : 's'} exceed the 10 MB limit.`)
     if (failed.length) errors.push(`${failed.length} image${failed.length === 1 ? '' : 's'} could not be read or converted.`)
     setReceiptError(errors.join(' '))
+  }
+
+  const rotateReceipt = async (receipt) => {
+    if (rotatingReceiptIds.has(receipt.id)) return
+    setRotatingReceiptIds((current) => new Set(current).add(receipt.id))
+    setReceiptError('')
+
+    try {
+      const rotation = (receipt.rotation + 90) % 360
+      const data = await readReceiptImage(receipt.file, rotation)
+      setReceipts((current) => current.map((item) => item.id === receipt.id ? { ...item, data, rotation } : item))
+      setReceiptsDirty(true)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Image rotation failed.'
+      setReceiptError(`Could not rotate ${receipt.name}: ${message}`)
+    } finally {
+      setRotatingReceiptIds((current) => {
+        const next = new Set(current)
+        next.delete(receipt.id)
+        return next
+      })
+    }
+  }
+
+  const handleReceiptSelection = (event) => {
+    const input = event.currentTarget
+    const files = Array.from(input.files || [])
+    input.value = ''
+    void addReceipts(files)
+  }
+
+  const handleReceiptDrop = (event) => {
+    event.preventDefault()
+    setIsDragging(false)
+    void addReceipts(event.dataTransfer.files)
   }
 
   const currentPdfUrl = generatedPdf?.document === pdf ? generatedPdf.url : ''
@@ -457,15 +505,15 @@ function App() {
             <div className="section-topline"><span className="step-number">01</span><div><h2 className="section-heading">Invoice details</h2><p className="section-caption">Hotel, guest and billing reference</p></div></div>
             <div className="form-panel">
               <div className="field-grid">
-                <FormField label="Hotel name" value={invoice.hotel} onChange={(value) => setInvoiceField('hotel', value)} />
-                <FormField label="Invoice number" value={invoice.number} onChange={(value) => setInvoiceField('number', value)} />
-                <FormField label="Invoice date" type="date" value={invoice.date} onChange={(value) => setInvoiceField('date', value)} />
-                <FormField label="Hotel address" value={invoice.address} onChange={(value) => setInvoiceField('address', value)} multiline />
-                <FormField label="Hotel phone / email / website" value={invoice.contact} onChange={(value) => setInvoiceField('contact', value)} multiline placeholder="Enter the contact details shown on your hotel letterhead" />
-                <FormField label="Billed to" value={invoice.recipient} onChange={(value) => setInvoiceField('recipient', value)} multiline />
-                <FormField label="Organization in billing paragraph" value={invoice.organization} onChange={(value) => setInvoiceField('organization', value)} />
-                <FormField label="Authorized signatory" value={invoice.signatory} onChange={(value) => setInvoiceField('signatory', value)} />
-                <FormField label="Signatory title (optional)" value={invoice.signatoryRole} onChange={(value) => setInvoiceField('signatoryRole', value)} />
+                <FormField label="Hotel name" value={invoice.hotel} onChange={(value) => setInvoiceField('hotel', value)} edited={isInvoiceFieldEdited('hotel')} />
+                <FormField label="Invoice number" value={invoice.number} onChange={(value) => setInvoiceField('number', value)} edited={isInvoiceFieldEdited('number')} />
+                <FormField label="Invoice date" type="date" value={invoice.date} onChange={(value) => setInvoiceField('date', value)} edited={isInvoiceFieldEdited('date')} />
+                <FormField label="Hotel address" value={invoice.address} onChange={(value) => setInvoiceField('address', value)} multiline edited={isInvoiceFieldEdited('address')} />
+                <FormField label="Hotel phone / email / website" value={invoice.contact} onChange={(value) => setInvoiceField('contact', value)} multiline placeholder="Enter the contact details shown on your hotel letterhead" edited={isInvoiceFieldEdited('contact')} />
+                <FormField label="Billed to" value={invoice.recipient} onChange={(value) => setInvoiceField('recipient', value)} multiline edited={isInvoiceFieldEdited('recipient')} />
+                <FormField label="Organization in billing paragraph" value={invoice.organization} onChange={(value) => setInvoiceField('organization', value)} edited={isInvoiceFieldEdited('organization')} />
+                <FormField label="Authorized signatory" value={invoice.signatory} onChange={(value) => setInvoiceField('signatory', value)} edited={isInvoiceFieldEdited('signatory')} />
+                <FormField label="Signatory title (optional)" value={invoice.signatoryRole} onChange={(value) => setInvoiceField('signatoryRole', value)} edited={isInvoiceFieldEdited('signatoryRole')} />
               </div>
               <div className="mt-4 flex items-center justify-between gap-3 border-t border-[#edf0ed] pt-3">
                 <span className="text-[10px] text-[#829087]" role="status">{invoiceDirty ? 'Details have unsaved changes.' : 'Details saved to preview.'}</span>
@@ -480,26 +528,37 @@ function App() {
                 <div className="line-item" key={item.id}>
                   <div className="guest-cell">
                     <span className="row-index">{String(index + 1).padStart(2, '0')}</span>
-                    <label className="charge-input-field guest-name-field"><span>Guest name</span><input aria-label={`Guest name ${index + 1}`} value={item.name} onChange={(event) => updateItem(item.id, 'name', event.target.value)} placeholder="Guest name" /></label>
+                    <label className="charge-input-field guest-name-field"><span>Guest name{isItemFieldEdited(item, 'name') && <span className="edited-badge">Edited</span>}</span><input aria-label={`Guest name ${index + 1}`} className={isItemFieldEdited(item, 'name') ? 'edited-input' : ''} value={item.name} onChange={(event) => updateItem(item.id, 'name', event.target.value)} placeholder="Guest name" /></label>
                   </div>
-                  <label className="charge-input-field room-cell"><span>Room number</span><input aria-label={`Room number ${index + 1}`} value={item.room} onChange={(event) => updateItem(item.id, 'room', event.target.value)} placeholder="Room no." /></label>
-                  <label className="charge-date-field arrival-field"><span>Arrival date</span><input aria-label={`Arrival date ${index + 1}`} className="table-input date-input" type="date" value={item.arrival} onChange={(event) => updateItem(item.id, 'arrival', event.target.value)} /></label>
-                  <label className="charge-date-field departure-field"><span>Departure date</span><input aria-label={`Departure date ${index + 1}`} className="table-input date-input" type="date" value={item.departure} onChange={(event) => updateItem(item.id, 'departure', event.target.value)} /></label>
-                  <label className="amount-input-wrap"><span className="amount-prefix">N</span><span className="amount-field-label">Amount (NGN)</span><input aria-label={`Amount ${index + 1}`} className="table-input amount-input" type="number" min="0" step="0.01" value={item.amount} onChange={(event) => updateItem(item.id, 'amount', event.target.value)} placeholder="0.00" /></label>
-                  <button type="button" className="icon-button remove-button" aria-label={`Remove line ${index + 1}`} title="Remove line" onClick={() => removeItem(item.id)} disabled={items.length === 1}><Trash2 size={15} /></button>
+                  <label className="charge-input-field room-cell"><span>Room number{isItemFieldEdited(item, 'room') && <span className="edited-badge">Edited</span>}</span><input aria-label={`Room number ${index + 1}`} className={isItemFieldEdited(item, 'room') ? 'edited-input' : ''} value={item.room} onChange={(event) => updateItem(item.id, 'room', event.target.value)} placeholder="Room no." /></label>
+                  <label className="charge-date-field arrival-field"><span>Arrival date{isItemFieldEdited(item, 'arrival') && <span className="edited-badge">Edited</span>}</span><input aria-label={`Arrival date ${index + 1}`} className={`table-input date-input${isItemFieldEdited(item, 'arrival') ? ' edited-input' : ''}`} type="date" value={item.arrival} onChange={(event) => updateItem(item.id, 'arrival', event.target.value)} /></label>
+                  <label className="charge-date-field departure-field"><span>Departure date{isItemFieldEdited(item, 'departure') && <span className="edited-badge">Edited</span>}</span><input aria-label={`Departure date ${index + 1}`} className={`table-input date-input${isItemFieldEdited(item, 'departure') ? ' edited-input' : ''}`} type="date" value={item.departure} onChange={(event) => updateItem(item.id, 'departure', event.target.value)} /></label>
+                  <label className="amount-input-wrap"><span className="amount-prefix">N</span><span className="amount-field-label">Amount (NGN){isItemFieldEdited(item, 'amount') && <span className="edited-badge">Edited</span>}</span><input aria-label={`Amount ${index + 1}`} className={`table-input amount-input${isItemFieldEdited(item, 'amount') ? ' edited-input' : ''}`} type="number" min="0" step="0.01" value={item.amount} onChange={(event) => updateItem(item.id, 'amount', event.target.value)} placeholder="0.00" /></label>
+                  <button type="button" className="icon-button remove-button" aria-label={`Remove line ${index + 1}`} title="Remove line" onClick={() => removeItem(item.id)} disabled={items.length === 1}><Trash2 size={15} /><span className="remove-label">Remove line</span></button>
                 </div>
               ))}
               <div className="table-footer"><span>{items.length} charge line{items.length === 1 ? '' : 's'} · {itemsDirty ? 'unsaved' : 'saved'}</span><button type="button" className="quiet-button mobile-add" onClick={addItem}><Plus size={15} /> Add line</button></div>
             </div>
 
             <div className="section-topline receipt-heading"><span className="step-number">03</span><div><h2 className="section-heading">Receipts &amp; proofs</h2><p className="section-caption">Attach guest order slips or payment evidence</p></div></div>
-            <label className="upload-panel">
-              <span className="upload-icon"><FilePlus2 size={19} /></span><span className="upload-copy"><strong>Add image attachments</strong><small>JPG, PNG, WebP &amp; more · multiple files supported</small></span><span className="upload-action">Browse files <ChevronDown size={14} /></span>
-              <input type="file" accept="image/*" multiple onChange={addReceipts} />
+            <label
+              className={`upload-panel${isDragging ? ' is-dragging' : ''}`}
+              onDragEnter={(event) => { event.preventDefault(); setIsDragging(true) }}
+              onDragOver={(event) => event.preventDefault()}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setIsDragging(false)
+              }}
+              onDrop={handleReceiptDrop}
+            >
+              <span className="upload-icon"><FilePlus2 size={19} /></span><span className="upload-copy"><strong>Add image attachments</strong><small>Drop image files here or browse · JPG, PNG, WebP &amp; more</small></span><span className="upload-action">Browse files <ChevronDown size={14} /></span>
+              <input type="file" accept="image/*" multiple onChange={handleReceiptSelection} />
             </label>
             {logoError && <p className="mt-2 text-xs text-red-700" role="alert">Citilodge logo could not be prepared for the PDF. {logoError}</p>}
             {receiptError && <p className="mt-2 text-xs text-red-700" role="alert">{receiptError}</p>}
-            {receipts.length > 0 && <div className="attachment-list">{receipts.map((receipt) => <div className="attachment-item" key={receipt.id}><img src={receipt.data} alt="" /><span><FileImage size={14} />{receipt.name}</span><button type="button" className="icon-button" aria-label={`Remove ${receipt.name}`} onClick={() => { setReceipts((current) => current.filter((item) => item.id !== receipt.id)); setReceiptsDirty(true) }}><Trash2 size={14} /></button></div>)}</div>}
+            {receipts.length > 0 && <div className="attachment-list">{receipts.map((receipt) => {
+              const isRotating = rotatingReceiptIds.has(receipt.id)
+              return <div className="attachment-item" key={receipt.id}><img src={receipt.data} alt="" /><span><FileImage size={14} />{receipt.name}</span><button type="button" className="icon-button" aria-label={isRotating ? `Rotating ${receipt.name}` : `Rotate ${receipt.name} clockwise`} title="Rotate image clockwise" disabled={isRotating} onClick={() => { void rotateReceipt(receipt) }}><RotateCw size={14} /></button><button type="button" className="icon-button" aria-label={`Remove ${receipt.name}`} onClick={() => { setReceipts((current) => current.filter((item) => item.id !== receipt.id)); setReceiptsDirty(true) }}><Trash2 size={14} /></button></div>
+            })}</div>}
             <p className="attachment-note">Images are resized to a maximum of 1,800 px and compressed as JPEGs to reduce PDF size. Each upload must be 10 MB or less.</p>
             <div className="mt-3 flex items-center justify-between gap-3 border-t border-[#edf0ed] pt-3">
               <span className="text-[10px] text-[#829087]" role="status">{receiptsDirty ? 'Attachments have unsaved changes.' : 'Attachments saved to preview.'}</span>

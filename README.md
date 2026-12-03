@@ -14,8 +14,9 @@ Edit the invoice sections and use **Save details**, **Save charges**, or **Save 
 ## Invoice features
 
 - Edit hotel letterhead, recipient, invoice number/date, and itemized room charges.
+- Changed fields are highlighted and labeled **Edited** until their section is saved.
 - Automatically calculate the subtotal, whole-naira 7.5% VAT and 10% service charge, grand total, and grand total in Nigerian Naira words.
-- Attach multiple images. Files are read as data URLs and resized to a maximum 1,800 px, then converted to JPEG at 84% quality in the browser to reduce PDF size while keeping receipts readable. Each file is limited to 10 MB.
+- Attach multiple images by browsing or dragging them onto the upload area. Rotate each image clockwise in 90-degree steps if needed before saving. Files are read as data URLs and resized to a maximum 1,800 px, then converted to JPEG at 84% quality in the browser to reduce PDF size while keeping receipts readable. Each file is limited to 10 MB.
 - The invoice page follows the supplied **HOTEL INVOICE BILL 0927**: Citilodge letterhead, recipient and billing paragraph, bordered item table, and totals in the table.
 - The supplied `OIP.webp` Citilodge logo is included in the letterhead and converted to JPEG in-browser for PDF compatibility.
 - The closing includes the typed signatory name **Stella Abraham**, with optional editable signatory details in the invoice form. PDF styling uses the logo's red, black, and white palette.
